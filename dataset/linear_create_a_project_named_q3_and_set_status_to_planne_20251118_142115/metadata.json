@@ -1,0 +1,24 @@
+{
+  "task": "create a project named Q3 and set status to planned in linear",
+  "goal": "Execute task: create a project named Q3 and set status to planned in linear in linear",
+  "app": "linear",
+  "start_url": "https://linear.app/login",
+  "max_steps": 25,
+  "started_at": "2025-11-18T14:21:15.311333",
+  "status": "success",
+  "completed_at": "2025-11-18T14:22:18.848018",
+  "success": true,
+  "step_count": 9,
+  "error": null,
+  "validation_message": "Task completed successfully in 9 steps",
+  "task_result": {
+    "status": "success",
+    "completed_at": "2025-11-18T14:22:18.848018",
+    "duration_seconds": 63.536685,
+    "verification": {
+      "project_created": false,
+      "final_url": "https://linear.app/trialtounderstand/projects/all",
+      "expected_in_url": "q3"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "task": "create a project Customer Portal change backlog to planned and set priority high in linear",
+  "goal": "Execute task: create a project Customer Portal change backlog to planned and set priority high in linear in linear",
+  "app": "linear",
+  "start_url": "https://linear.app/login",
+  "max_steps": 25,
+  "started_at": "2025-11-18T14:19:31.563314",
+  "status": "running"
+}

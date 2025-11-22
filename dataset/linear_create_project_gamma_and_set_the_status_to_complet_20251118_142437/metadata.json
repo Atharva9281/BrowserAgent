@@ -1,0 +1,24 @@
+{
+  "task": "create project Gamma and set the status to completed in linear",
+  "goal": "Execute task: create project Gamma and set the status to completed in linear in linear",
+  "app": "linear",
+  "start_url": "https://linear.app/login",
+  "max_steps": 25,
+  "started_at": "2025-11-18T14:24:37.859370",
+  "status": "success",
+  "completed_at": "2025-11-18T14:25:52.573795",
+  "success": true,
+  "step_count": 11,
+  "error": null,
+  "validation_message": "Task completed successfully in 11 steps",
+  "task_result": {
+    "status": "success",
+    "completed_at": "2025-11-18T14:25:52.573795",
+    "duration_seconds": 74.714425,
+    "verification": {
+      "project_created": false,
+      "final_url": "https://linear.app/trialtounderstand/projects/all",
+      "expected_in_url": ""
+    }
+  }
+}

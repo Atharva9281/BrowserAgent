@@ -1,0 +1,9 @@
+{
+  "task": "create a project named Q2 and change backlog status to inprogress an set priority as urgent in linear",
+  "goal": "Execute task: create a project named Q2 and change backlog status to inprogress an set priority as urgent in linear in linear",
+  "app": "linear",
+  "start_url": "https://linear.app/login",
+  "max_steps": 25,
+  "started_at": "2025-11-16T13:48:36.445612",
+  "status": "running"
+}

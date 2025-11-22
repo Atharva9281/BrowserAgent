@@ -14,7 +14,7 @@ from .utils import (
 )
 
 
-def take_screenshot(page, full_page: bool = False) -> bytes:
+async def take_screenshot(page, full_page: bool = False) -> bytes:
     """
     Take a screenshot of the current page
     
@@ -27,14 +27,14 @@ def take_screenshot(page, full_page: bool = False) -> bytes:
     """
     if page:
         try:
-            return page.screenshot(full_page=full_page)
+            return await page.screenshot(full_page=full_page)
         except Exception as e:
             print(f"⚠️  Screenshot failed: {e}")
             return b""
     return b""
 
 
-def wait_for_selector(page, selector: str, timeout: int = 10000) -> bool:
+async def wait_for_selector(page, selector: str, timeout: int = 10000) -> bool:
     """
     Wait for a selector to appear on the page
     
@@ -50,13 +50,13 @@ def wait_for_selector(page, selector: str, timeout: int = 10000) -> bool:
         return False
     
     try:
-        page.wait_for_selector(selector, timeout=timeout)
+        await page.wait_for_selector(selector, timeout=timeout)
         return True
     except:
         return False
 
 
-def evaluate_javascript(page, script: str):
+async def evaluate_javascript(page, script: str):
     """
     Execute JavaScript in the page context
     
@@ -69,14 +69,14 @@ def evaluate_javascript(page, script: str):
     """
     if page:
         try:
-            return page.evaluate(script)
+            return await page.evaluate(script)
         except Exception as e:
             print(f"⚠️  JavaScript evaluation failed: {e}")
             return None
     return None
 
 
-def execute_action(page, action: Dict, bboxes: List[Dict]) -> str:
+async def execute_action(page, action: Dict, bboxes: List[Dict]) -> str:
     """
     Execute an action using Playwright
     
@@ -95,13 +95,13 @@ def execute_action(page, action: Dict, bboxes: List[Dict]) -> str:
     
     try:
         if action_type == 'click':
-            return execute_click(page, action, bboxes)
+            return await execute_click(page, action, bboxes)
         elif action_type == 'type':
-            return execute_type(page, action, bboxes)
+            return await execute_type(page, action, bboxes)
         elif action_type == 'scroll':
-            return execute_scroll(page, action)
+            return await execute_scroll(page, action)
         elif action_type == 'wait':
-            return execute_wait(page)
+            return await execute_wait(page)
         elif action_type == 'finish':
             summary = action.get('summary', 'Task completed')
             return f"Task finished: {summary}"
@@ -112,7 +112,7 @@ def execute_action(page, action: Dict, bboxes: List[Dict]) -> str:
         return f"Action failed: {str(e)}"
 
 
-def execute_click(page, action: Dict, bboxes: List[Dict]) -> str:
+async def execute_click(page, action: Dict, bboxes: List[Dict]) -> str:
     """Execute click action using center coordinates"""
     element_id = action.get('element_id', 0)
     
@@ -131,15 +131,15 @@ def execute_click(page, action: Dict, bboxes: List[Dict]) -> str:
         print(f"       Aria-label: '{element_info['aria_label']}'")
     
     # Click at center coordinates (more reliable than corners)
-    page.mouse.click(bbox['centerX'], bbox['centerY'])
+    await page.mouse.click(bbox['centerX'], bbox['centerY'])
     
     # Wait for potential navigation/modal
-    page.wait_for_timeout(1000)
+    await page.wait_for_timeout(1000)
     
     return f"Clicked element [{element_id}]: {element_info['text']}"
 
 
-def execute_type(page, action: Dict, bboxes: List[Dict]) -> str:
+async def execute_type(page, action: Dict, bboxes: List[Dict]) -> str:
     """Execute type action"""
     element_id = action.get('element_id', 0)
     text = action.get('text', '')
@@ -150,41 +150,41 @@ def execute_type(page, action: Dict, bboxes: List[Dict]) -> str:
     bbox = bboxes[element_id]
     
     # Click to focus at center
-    page.mouse.click(bbox['centerX'], bbox['centerY'])
-    page.wait_for_timeout(300)
+    await page.mouse.click(bbox['centerX'], bbox['centerY'])
+    await page.wait_for_timeout(300)
     
     # Clear existing text with platform-appropriate shortcut
     select_all = get_platform_select_all_shortcut()
-    page.keyboard.press(select_all)
-    page.keyboard.press("Backspace")
+    await page.keyboard.press(select_all)
+    await page.keyboard.press("Backspace")
     
     # Type new text
-    page.keyboard.type(text, delay=50)
+    await page.keyboard.type(text, delay=50)
     
     # Wait for any autocomplete/validation
-    page.wait_for_timeout(1200)
+    await page.wait_for_timeout(1200)
     
     return f"Typed into [{element_id}]: '{text}'"
 
 
-def execute_scroll(page, action: Dict) -> str:
+async def execute_scroll(page, action: Dict) -> str:
     """Execute scroll action"""
     direction = action.get('direction', 'down')
     amount = 500 if direction == 'down' else -500
     
-    page.mouse.wheel(0, amount)
-    page.wait_for_timeout(1000)
+    await page.mouse.wheel(0, amount)
+    await page.wait_for_timeout(1000)
     
     return f"Scrolled {direction}"
 
 
-def execute_wait(page) -> str:
+async def execute_wait(page) -> str:
     """Execute wait action"""
-    page.wait_for_timeout(1000)
+    await page.wait_for_timeout(1000)
     return "Waited 1 second"
 
 
-def execute_keyboard_shortcut(page, shortcut: str) -> str:
+async def execute_keyboard_shortcut(page, shortcut: str) -> str:
     """
     Execute a keyboard shortcut
     
@@ -196,14 +196,14 @@ def execute_keyboard_shortcut(page, shortcut: str) -> str:
         Observation string
     """
     try:
-        page.keyboard.press(shortcut)
-        page.wait_for_timeout(500)
+        await page.keyboard.press(shortcut)
+        await page.wait_for_timeout(500)
         return f"Pressed {shortcut}"
     except Exception as e:
         return f"Failed to press {shortcut}: {str(e)}"
 
 
-def execute_hover(page, element_id: int, bboxes: List[Dict]) -> str:
+async def execute_hover(page, element_id: int, bboxes: List[Dict]) -> str:
     """
     Execute hover action over an element
     
@@ -222,14 +222,14 @@ def execute_hover(page, element_id: int, bboxes: List[Dict]) -> str:
     element_info = get_element_info_for_logging(bbox)
     
     try:
-        page.mouse.move(bbox['centerX'], bbox['centerY'])
-        page.wait_for_timeout(500)
+        await page.mouse.move(bbox['centerX'], bbox['centerY'])
+        await page.wait_for_timeout(500)
         return f"Hovered over [{element_id}]: {element_info['text']}"
     except Exception as e:
         return f"Failed to hover over element [{element_id}]: {str(e)}"
 
 
-def execute_double_click(page, element_id: int, bboxes: List[Dict]) -> str:
+async def execute_double_click(page, element_id: int, bboxes: List[Dict]) -> str:
     """
     Execute double click action
     
@@ -248,14 +248,14 @@ def execute_double_click(page, element_id: int, bboxes: List[Dict]) -> str:
     element_info = get_element_info_for_logging(bbox)
     
     try:
-        page.mouse.dblclick(bbox['centerX'], bbox['centerY'])
-        page.wait_for_timeout(1000)
+        await page.mouse.dblclick(bbox['centerX'], bbox['centerY'])
+        await page.wait_for_timeout(1000)
         return f"Double-clicked element [{element_id}]: {element_info['text']}"
     except Exception as e:
         return f"Failed to double-click element [{element_id}]: {str(e)}"
 
 
-def execute_right_click(page, element_id: int, bboxes: List[Dict]) -> str:
+async def execute_right_click(page, element_id: int, bboxes: List[Dict]) -> str:
     """
     Execute right click (context menu) action
     
@@ -274,8 +274,8 @@ def execute_right_click(page, element_id: int, bboxes: List[Dict]) -> str:
     element_info = get_element_info_for_logging(bbox)
     
     try:
-        page.mouse.click(bbox['centerX'], bbox['centerY'], button='right')
-        page.wait_for_timeout(800)
+        await page.mouse.click(bbox['centerX'], bbox['centerY'], button='right')
+        await page.wait_for_timeout(800)
         return f"Right-clicked element [{element_id}]: {element_info['text']}"
     except Exception as e:
         return f"Failed to right-click element [{element_id}]: {str(e)}"
