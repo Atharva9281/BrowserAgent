@@ -14,6 +14,13 @@ class ValidationResult(Enum):
     UNCERTAIN = "uncertain"
 
 
+class ValidationLLMResult(BaseModel):
+    """Pydantic model for LLM-based action validation (used with with_structured_output)"""
+    success: bool = Field(description="Whether the action succeeded")
+    observation: str = Field(description="What was observed on the page after the action")
+    next_step_suggestion: str = Field(default="", description="Suggested next step to take")
+
+
 class SubGoalDecomposition(BaseModel):
     """Sub-goal decomposition from LLM"""
     sub_goals: List[str] = Field(description="List of sequential sub-goals")
@@ -25,12 +32,13 @@ class SubGoalDecomposition(BaseModel):
 class ActionDecision(BaseModel):
     """Action decision from LLM"""
     thought: str = Field(description="Reasoning about current state and what to do next")
-    action: str = Field(description="Action type: click, type, scroll, navigate, or task_complete")
+    action: str = Field(description="Action type: click, type, scroll, navigate, task_complete, or done")
     target: str = Field(default="", description="Target element or input field")
     value: str = Field(default="", description="Value to type or enter")
     reasoning: str = Field(description="Reasoning for this action")
     validation_check: str = Field(default="", description="What to verify after this action")
     confidence: float = Field(default=0.8, description="Confidence in this action 0.0-1.0")
+    sub_goal_complete: bool = Field(default=False, description="Set to True when the current sub-goal has been fully completed")
 
 
 class ElementMatch(BaseModel):

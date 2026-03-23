@@ -243,7 +243,8 @@ class RAGSelector:
     
     def load_pattern_cache(self):
         """Load pattern counts from disk"""
-        cache_file = Path("rag_data/pattern_cache.json")
+        from config import rag_config
+        cache_file = Path(rag_config.pattern_cache_file)
         if cache_file.exists():
             try:
                 with open(cache_file, 'r') as f:
@@ -251,13 +252,17 @@ class RAGSelector:
             except Exception as e:
                 logger.debug(f"Could not load pattern cache: {e}")
                 self.pattern_cache = {}
-    
+
     def save_pattern_cache(self):
         """Save pattern counts to disk"""
-        cache_file = Path("rag_data/pattern_cache.json")
-        cache_file.parent.mkdir(exist_ok=True)
-        with open(cache_file, 'w') as f:
-            json.dump(self.pattern_cache, f, indent=2)
+        from config import rag_config
+        cache_file = Path(rag_config.pattern_cache_file)
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(cache_file, 'w') as f:
+                json.dump(self.pattern_cache, f, indent=2)
+        except Exception as e:
+            logger.debug(f"Could not save pattern cache: {e}")
     
     def get_stats(self):
         """Get statistics about patterns"""

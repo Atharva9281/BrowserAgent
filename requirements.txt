@@ -1,14 +1,15 @@
 # Browser automation
 playwright==1.40.0
 
-# LangChain and LLM libraries
-langchain==1.0.5
+# LangChain and LLM libraries (pinned to stay compatible with langgraph)
+langchain==0.3.11
 langchain-google-genai==2.0.8
 langchain-core==0.3.28
-langchain-community==0.4.1
-langchain-text-splitters==1.0.0
+langchain-community==0.3.7
+langchain-text-splitters==0.3.2
+langchain-chroma==1.1.0
 langgraph==0.2.60
-langsmith==0.2.4
+langsmith==0.1.125
 
 # Google AI
 google-generativeai==0.8.5
@@ -23,6 +24,14 @@ pillow==10.1.0
 # Environment variables
 python-dotenv==1.0.0
 
-# macOS-specific (for screen resolution detection)
+# Type annotations backport (required by state.py for NotRequired/Annotated)
+typing_extensions>=4.0.0
+
+# macOS-specific (for screen resolution detection via AppKit/NSScreen)
 pyobjc-core==12.0; platform_system=="Darwin"
+pyobjc-framework-Cocoa==12.0; platform_system=="Darwin"
 pyobjc-framework-Quartz==12.0; platform_system=="Darwin"
+
+# Testing
+pytest>=7.0.0
+pytest-asyncio>=0.21.0

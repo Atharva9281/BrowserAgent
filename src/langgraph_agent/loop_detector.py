@@ -159,12 +159,22 @@ class LoopDetector:
         return None
     
     def _hash_page_state(self, page_state: dict) -> str:
-        
-        state_str = f"{page_state.get('current_url', '')}"
-        state_str += f"{page_state.get('page_title', '')}"
-        state_str += f"{len(page_state.get('interactive_elements', []))}"
-        state_str += f"{page_state.get('page_text', '')[:500]}"
-        
+        # Use sorted, deduplicated interactive element texts instead of raw page_text.
+        # Dynamic content (counters, timestamps) flips page_text on every step but
+        # leaves the set of interactive element labels stable — so the hash stays
+        # consistent when the page is functionally unchanged.
+        elements = page_state.get('interactive_elements', [])
+        elem_texts = sorted({
+            e.get('text', '')[:30].lower().strip()
+            for e in elements
+            if e.get('text', '').strip()
+        })
+        state_str = (
+            page_state.get('current_url', '')
+            + page_state.get('page_title', '')
+            + str(len(elements))
+            + str(elem_texts[:20])  # top 20 unique element labels
+        )
         return hashlib.md5(state_str.encode()).hexdigest()
     
     def get_alternative_suggestion(self, loop_info: dict) -> str:

@@ -48,8 +48,14 @@ def check_loop_node(state: AgentState) -> dict:
 
 @traceable(run_type="tool", name="reset_loop_detector")
 def reset_loop_detector_node(state: AgentState) -> dict:
-    
+
     _loop_detector.reset()
     print("🔄 Loop detector reset")
-    
+
+    # Also clear error-recovery attempt counts so stale counts from a previous
+    # interactive-mode run don't cause premature ABANDON on the new task.
+    from .error_handler import reset_recovery_system
+    reset_recovery_system()
+    print("🔄 Recovery attempt counts reset")
+
     return {}

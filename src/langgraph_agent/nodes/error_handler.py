@@ -6,6 +6,11 @@ from ..error_recovery import ErrorRecoverySystem, ErrorType, RecoveryStrategy
 _recovery_system = ErrorRecoverySystem(max_retries=3)
 
 
+def reset_recovery_system():
+    """Reset per-action attempt counters. Call at the start of each new task run."""
+    _recovery_system.reset_all_attempts()
+
+
 @traceable(run_type="tool", name="handle_error")
 async def handle_error_node(state: AgentState) -> dict:
     

@@ -14,12 +14,13 @@ from pathlib import Path
 from typing import Any
 from langsmith import traceable
 
-# Add src to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "src"))
+# Add src/ to path so that `from browser.x import ...` and `from config import ...` work
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from browser.controller_async import AsyncBrowserController
 from browser.element_detector_async import AsyncMultiViewElementDetector
 from config import get_session_file
+from observability.performance_monitor import get_performance_monitor
 
 
 # Global browser controller instance (shared across nodes) - NOW ASYNC
@@ -73,14 +74,20 @@ async def browser_setup_node(state: dict[str, Any]) -> dict[str, Any]:
         
         print("   Launching browser...")
         if not await _browser_controller.setup_browser(task_config):
+            _browser_controller = None
             return {
                 "error": f"Failed to setup browser for {app}",
                 "should_continue": False
             }
-        
+
         # Navigate to start URL
         print(f"   Navigating to {start_url}...")
         if not await _browser_controller.navigate_to_url(start_url):
+            try:
+                await _browser_controller.cleanup()
+            except Exception:
+                pass
+            _browser_controller = None
             return {
                 "error": f"Failed to navigate to {start_url}",
                 "should_continue": False
@@ -163,52 +170,69 @@ async def extract_page_state_node(state: dict[str, Any]) -> dict[str, Any]:
             }
         
         print(f"\n📸 Extracting Page State")
-        
-        # Get current page info
-        current_url = _browser_controller.get_current_url()
-        page_title = await _browser_controller.get_page_title()
-        
-        print(f"   URL: {current_url}")
-        print(f"   Title: {page_title}")
-        
-        page = _browser_controller.page
-        
-        # Get annotated screenshot and elements (ASYNC)
-        print("   Capturing screenshot and elements...")
-        annotation_result = await _browser_controller.annotate_and_capture_clean()
-        
-        bboxes = annotation_result.get("bboxes", [])
-        screenshot = annotation_result.get("screenshot")
-        screenshot_b64 = annotation_result.get("screenshot_b64")
-        
-        print(f"   ✅ Found {len(bboxes)} interactive elements")
-        
-        # Log sample elements for debugging
-        if bboxes:
-            sample = bboxes[:3]  # First 3 elements
-            for elem in sample:
-                elem_type = elem.get("type", "unknown")
-                elem_text = elem.get("text", "")[:30]  # First 30 chars
-                print(f"      [{elem.get('index')}] {elem_type}: {elem_text}")
-        
-        # Collect richer page context for validator/loop detection
-        page_text = await _extract_page_text(page)
-        modal_open = await _detect_modal_state(page)
-        error_state = await _detect_page_errors(page)
-        forms_info = await _detect_forms(page)
-        
-        if page_text:
-            print(f"   📄 Captured {len(page_text)} characters of visible text")
-        if modal_open:
-            print("   🪟 Modal detected on page")
-        if error_state.get("has_errors"):
-            print(f"   ⚠️  Error indicators found: {error_state.get('messages', [])[:1]}")
-        if forms_info.get("forms_visible"):
-            print(f"   📝 Detected {forms_info.get('forms_count', 0)} form(s)")
-        
-        # DROPDOWN DETECTION: Check if any dropdowns/comboboxes are open
-        dropdown_state = await _detect_open_dropdowns(page)
-        
+
+        monitor = get_performance_monitor()
+        with monitor.time_operation('page_state_extraction'):
+            # Get current page info
+            current_url = _browser_controller.get_current_url()
+            page_title = await _browser_controller.get_page_title()
+
+            # GUARD: If the browser drifted to /my-issues/ while we have a known
+            # team URL saved from an earlier step, silently redirect back.
+            # This prevents Linear from auto-assigning the current user when
+            # opening a new issue from the "My issues" context.
+            linear_team_url = state.get("linear_team_url")
+            if "/my-issues/" in current_url and linear_team_url:
+                print(f"   ⚠️  Drifted to My Issues — redirecting to {linear_team_url}")
+                await _browser_controller.page.goto(linear_team_url, wait_until="domcontentloaded")
+                current_url = _browser_controller.get_current_url()
+                page_title = await _browser_controller.get_page_title()
+
+            # Remember the last team URL so we can correct drifts later
+            if "/team/" in current_url:
+                linear_team_url = current_url
+
+            print(f"   URL: {current_url}")
+            print(f"   Title: {page_title}")
+
+            page = _browser_controller.page
+
+            # Get annotated screenshot and elements (ASYNC)
+            print("   Capturing screenshot and elements...")
+            annotation_result = await _browser_controller.annotate_and_capture_clean()
+
+            bboxes = annotation_result.get("bboxes", [])
+            screenshot = annotation_result.get("screenshot")
+            screenshot_b64 = annotation_result.get("screenshot_b64")
+
+            print(f"   ✅ Found {len(bboxes)} interactive elements")
+
+            # Log sample elements for debugging
+            if bboxes:
+                sample = bboxes[:3]  # First 3 elements
+                for elem in sample:
+                    elem_type = elem.get("type", "unknown")
+                    elem_text = elem.get("text", "")[:30]  # First 30 chars
+                    print(f"      [{elem.get('index')}] {elem_type}: {elem_text}")
+
+            # Collect richer page context for validator/loop detection
+            page_text = await _extract_page_text(page)
+            modal_open = await _detect_modal_state(page)
+            error_state = await _detect_page_errors(page)
+            forms_info = await _detect_forms(page)
+
+            if page_text:
+                print(f"   📄 Captured {len(page_text)} characters of visible text")
+            if modal_open:
+                print("   🪟 Modal detected on page")
+            if error_state.get("has_errors"):
+                print(f"   ⚠️  Error indicators found: {error_state.get('messages', [])[:1]}")
+            if forms_info.get("forms_visible"):
+                print(f"   📝 Detected {forms_info.get('forms_count', 0)} form(s)")
+
+            # DROPDOWN DETECTION: Check if any dropdowns/comboboxes are open
+            dropdown_state = await _detect_open_dropdowns(page)
+
         return {
             "current_url": current_url,
             "page_title": page_title,
@@ -223,6 +247,7 @@ async def extract_page_state_node(state: dict[str, Any]) -> dict[str, Any]:
             "forms_count": forms_info.get("forms_count", 0),
             "dropdown_open": dropdown_state.get("is_open", False),
             "dropdown_options": dropdown_state.get("options", []),
+            "linear_team_url": linear_team_url,
             "error": None
         }
         
@@ -290,7 +315,12 @@ async def browser_teardown_node(state: dict[str, Any]) -> dict[str, Any]:
         
         print(f"   Status: {'✅ Success' if success else '❌ Failed'}")
         print(f"   {message}")
-        
+
+        # Emit performance report for this task run
+        monitor = get_performance_monitor()
+        monitor.end_task()
+        monitor.print_report()
+
         # Finalize dataset recording
         dataset_path = state.get("dataset_path")
         if dataset_path:
@@ -474,8 +504,13 @@ async def _detect_open_dropdowns(page) -> dict[str, Any]:
         - dropdown_type: str (select, combobox, menu, etc.)
     """
     try:
-        # Strategy 1: Check for ARIA expanded comboboxes/menus
-        expanded_elements = await page.locator('[aria-expanded="true"]').all()
+        # Strategy 1: Check for ARIA expanded comboboxes/menus.
+        # Restrict to comboboxes and non-nav buttons to avoid false positives from
+        # sidebar/nav items that always have aria-expanded="true" in Linear/Notion.
+        expanded_elements = await page.locator(
+            '[role="combobox"][aria-expanded="true"], '
+            '[role="button"][aria-expanded="true"]:not(nav [aria-expanded="true"])'
+        ).all()
         
         if expanded_elements:
             print(f"   🔽 Detected {len(expanded_elements)} expanded dropdown(s)")

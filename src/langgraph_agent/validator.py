@@ -32,23 +32,34 @@ class ActionValidator:
     ) -> dict:
         
         checks = []
-        
+        action_type = action.get('action', '')
+
         checks.append(self._check_no_errors(after_state))
-        checks.append(self._check_state_changed(before_state, after_state))
-        
+
+        # For 'type' actions the coarse state signals (URL, title, modal count, forms
+        # count) do not change — the text is typed into an existing field.  Including
+        # the check would always produce a false "unchanged" failure, so skip it and
+        # rely on _validate_type instead.
+        if action_type != 'type':
+            checks.append(self._check_state_changed(before_state, after_state))
+
         if expected_outcome:
             checks.append(await self._check_expected_outcome(expected_outcome, after_state))
-        
+
         checks.append(await self._check_no_page_errors())
-        
-        action_type = action.get('action', '')
+
         if action_type == 'click':
             checks.append(await self._validate_click(action, before_state, after_state))
         elif action_type == 'type':
             checks.append(await self._validate_type(action, after_state))
         elif action_type == 'navigate':
             checks.append(self._validate_navigate(action, after_state))
-        
+
+        # Soft goal-keyword check: only on task completion signals.
+        # Low confidence (0.5) so it cannot single-handedly cause a FAILURE.
+        if action_type in ('task_complete', 'done', 'finish'):
+            checks.append(self._check_goal_keywords(action, after_state))
+
         result = self._determine_overall_result(checks)
         
         return {
@@ -272,9 +283,10 @@ class ActionValidator:
             )
     
     async def _validate_type(self, action: dict, after_state: dict) -> ValidationCheck:
-        
-        typed_text = action.get('target', '')
-        
+
+        # 'value' holds the text actually typed; 'target' is the element descriptor
+        typed_text = action.get('value', '') or action.get('text', '')
+
         if not typed_text:
             return ValidationCheck(
                 name="Type Validation",
@@ -282,9 +294,9 @@ class ActionValidator:
                 message="No text to validate",
                 confidence=0.5
             )
-        
+
+        # Check visible page text first
         page_text = after_state.get('page_text', '')
-        
         if typed_text.lower() in page_text.lower():
             return ValidationCheck(
                 name="Type Validation",
@@ -292,13 +304,32 @@ class ActionValidator:
                 message=f"Typed text '{typed_text}' is visible",
                 confidence=0.85
             )
-        else:
-            return ValidationCheck(
-                name="Type Validation",
-                passed=False,
-                message=f"Typed text '{typed_text}' not found on page",
-                confidence=0.7
-            )
+
+        # Input field values don't appear in page_text — query them via JS
+        try:
+            input_values = await self.page.evaluate('''() => {
+                const inputs = document.querySelectorAll("input, textarea, [contenteditable]");
+                return Array.from(inputs).map(el =>
+                    (el.value || el.textContent || "").trim()
+                ).filter(v => v.length > 0);
+            }''')
+            for val in input_values:
+                if typed_text.lower() in val.lower():
+                    return ValidationCheck(
+                        name="Type Validation",
+                        passed=True,
+                        message=f"Typed text '{typed_text}' found in input field",
+                        confidence=0.9
+                    )
+        except Exception:
+            pass
+
+        return ValidationCheck(
+            name="Type Validation",
+            passed=False,
+            message=f"Typed text '{typed_text}' not found on page",
+            confidence=0.7
+        )
     
     def _validate_navigate(self, action: dict, after_state: dict) -> ValidationCheck:
         
@@ -320,6 +351,53 @@ class ActionValidator:
                 confidence=1.0
             )
     
+    def _check_goal_keywords(self, action: dict, after_state: dict) -> ValidationCheck:
+        """Soft check: scan page text for key terms from the task description."""
+        task = after_state.get('task', '')
+        page_text = after_state.get('page_text', '').lower()
+
+        if not task or not page_text:
+            return ValidationCheck(
+                name="Goal Keywords",
+                passed=True,
+                message="No task or page text to check",
+                confidence=0.5
+            )
+
+        stop_words = {
+            'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'and', 'or',
+            'create', 'make', 'add', 'set', 'change', 'update', 'with',
+            'named', 'called', 'project', 'issue', 'task', 'status', 'priority'
+        }
+        keywords = [
+            w.lower() for w in task.split()
+            if len(w) > 3 and w.lower() not in stop_words
+        ]
+
+        if not keywords:
+            return ValidationCheck(
+                name="Goal Keywords",
+                passed=True,
+                message="No keywords to check",
+                confidence=0.5
+            )
+
+        found = [kw for kw in keywords if kw in page_text]
+        if found:
+            return ValidationCheck(
+                name="Goal Keywords",
+                passed=True,
+                message=f"Task keywords visible on page: {', '.join(found[:3])}",
+                confidence=0.5
+            )
+        else:
+            return ValidationCheck(
+                name="Goal Keywords",
+                passed=False,
+                message="Task keywords not found on page after completion",
+                confidence=0.5
+            )
+
     def _determine_overall_result(self, checks: List[ValidationCheck]) -> ValidationResult:
         
         if not checks:
@@ -331,7 +409,10 @@ class ActionValidator:
         
         if pass_rate >= 0.8:
             return ValidationResult.SUCCESS
-        elif pass_rate >= 0.5:
+        elif pass_rate >= 0.4:
+            # Lowered from 0.5 — modern SPAs (Linear, Notion) often open modals /
+            # expand panels without changing URL or title, so 2/5 checks passing is
+            # still a sign the action worked (no errors + no page errors = 2 passes).
             return ValidationResult.PARTIAL_SUCCESS
         elif pass_rate >= 0.2:
             return ValidationResult.UNCERTAIN

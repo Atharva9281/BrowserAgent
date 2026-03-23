@@ -1,4 +1,6 @@
 {
   "create_project_linear": 2,
-  "test_pattern": 3
+  "test_pattern": 3,
+  "create_issue_status_priority_linear": 3,
+  "filter_status_linear": 1
 }

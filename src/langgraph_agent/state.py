@@ -184,7 +184,6 @@ class AgentState(TypedDict):
     next_action: NotRequired[Optional[dict[str, Any]]]
     should_continue: NotRequired[bool]
     error: NotRequired[Optional[str]]
-    validation_result: NotRequired[Optional[dict[str, Any]]]
     action_validated: NotRequired[bool]
     found_element: NotRequired[Optional[dict[str, Any]]]
     
@@ -212,6 +211,9 @@ class AgentState(TypedDict):
     
     # === RECORDING ===
     dataset_path: NotRequired[Optional[str]]
+
+    # === LINEAR-SPECIFIC ===
+    linear_team_url: NotRequired[Optional[str]]  # Last seen /team/ URL; used to correct My-Issues drift
 
 
 def create_initial_state(

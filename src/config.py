@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 
 # API Configuration
-GEMINI_MODEL = "gemini-2.0-flash-exp"
-EMBEDDING_MODEL = "models/text-embedding-004"
+GEMINI_MODEL = "gemini-2.5-flash"
+EMBEDDING_MODEL = "models/gemini-embedding-001"
 
 
 @dataclass
@@ -22,18 +22,18 @@ class BrowserConfig:
     action_timeout: int = 10000
     
     # Wait times (seconds)
-    post_action_wait: float = 0.5
-    post_click_wait: float = 1.0
-    post_type_wait: float = 1.2
-    page_load_wait: float = 2.0
-    
+    post_action_wait: float = 0.15
+    post_click_wait: float = 0.3
+    post_type_wait: float = 0.4
+    page_load_wait: float = 1.0
+
     # Retry settings
     max_retries: int = 3
-    retry_delay: float = 1.0
-    
+    retry_delay: float = 0.3
+
     # Element detection
     max_elements: int = 100
-    element_timeout: int = 5000
+    element_timeout: int = 3000
     
     # Default resolution
     default_width: int = 1512

@@ -7,7 +7,6 @@ Handles all browser-related operations using ASYNC Playwright to fix greenlet er
 import os
 import base64
 import platform
-import subprocess
 import re
 from typing import Dict, List, Optional
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext, Playwright
@@ -203,7 +202,7 @@ class AsyncBrowserController:
             
             # Allow time for dynamic content
             print("🕐 Allowing time for dynamic content...")
-            await self.page.wait_for_timeout(2000)
+            await self.page.wait_for_timeout(500)
             
             print("✅ Navigation complete - Page is CLEAN (no visual annotations)")
             return True
@@ -286,7 +285,7 @@ class AsyncBrowserController:
                 role = node.get('role', '').lower()
                 name = node.get('name', '')
                 
-                if role in ['button', 'link', 'textbox', 'checkbox', 'combobox', 'menuitem', 'tab', 'searchbox']:
+                if role in ['button', 'link', 'textbox', 'checkbox', 'combobox', 'menuitem', 'tab', 'searchbox', 'option']:
                     matched_roles += 1
                     if role and name:
                         # Use async locator methods
@@ -347,6 +346,31 @@ class AsyncBrowserController:
                     pass
             
             print(f"   📊 Traversed {total_nodes} nodes, {matched_roles} matched roles, {len(valid_bboxes)} visible elements")
+
+            # Modal scoping: when a dialog is open, only keep elements whose bounding box
+            # falls inside the dialog. This stops background elements (e.g., the "Change project"
+            # team selector) from appearing alongside modal elements (e.g., the "Backlog" status
+            # button), which was causing Gemini to target the wrong button every time.
+            try:
+                dialog = self.page.locator('[role="dialog"]')
+                if await dialog.count() > 0:
+                    modal_box = await dialog.first.bounding_box()
+                    if modal_box:
+                        before_count = len(valid_bboxes)
+                        mx, my = modal_box['x'], modal_box['y']
+                        mw, mh = modal_box['width'], modal_box['height']
+                        pad = 20  # small tolerance for elements right on the border
+                        valid_bboxes = [
+                            b for b in valid_bboxes
+                            if (b['x'] >= mx - pad
+                                and b['y'] >= my - pad
+                                and b['x'] + b['width'] <= mx + mw + pad
+                                and b['y'] + b['height'] <= my + mh + pad)
+                        ]
+                        print(f"   🪟 Modal scoping: {before_count} → {len(valid_bboxes)} elements (modal-only)")
+            except Exception:
+                pass  # Fall back to the full unfiltered list on any error
+
             return valid_bboxes
             
         except Exception as e:

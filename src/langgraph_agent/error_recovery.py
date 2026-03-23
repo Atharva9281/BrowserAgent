@@ -58,7 +58,8 @@ class ErrorRecoverySystem:
             return RecoveryStrategy.ABANDON
         
         if error_type == ErrorType.AUTHENTICATION_FAILED:
-            return RecoveryStrategy.RESTART_BROWSER
+            # Browser restart requires re-running setup_auth.py; escalate to human.
+            return RecoveryStrategy.ESCALATE
         
         if error_type == ErrorType.ELEMENT_NOT_FOUND:
             if attempt_number == 0:
@@ -86,7 +87,7 @@ class ErrorRecoverySystem:
             if attempt_number == 0:
                 return RecoveryStrategy.WAIT_AND_RETRY
             else:
-                return RecoveryStrategy.RESTART_BROWSER
+                return RecoveryStrategy.REFRESH_PAGE
         
         return RecoveryStrategy.TRY_ALTERNATIVE
     
@@ -102,8 +103,8 @@ class ErrorRecoverySystem:
         
         try:
             if strategy == RecoveryStrategy.WAIT_AND_RETRY:
-                await asyncio.sleep(0.5)
-                print("   Waited 0.5 seconds, retrying same action")
+                await asyncio.sleep(0.15)
+                print("   Waited 0.15 seconds, retrying same action")
                 return {
                     'recovered': True,
                     'next_action': action,
@@ -123,8 +124,8 @@ class ErrorRecoverySystem:
                         await page.evaluate(
                             f"window.scrollTo(0, {element.position['y'] - 100})"
                         )
-                        await asyncio.sleep(0.5)
-                        
+                        await asyncio.sleep(0.15)
+
                         print("   Scrolled element into view")
                         return {
                             'recovered': True,
@@ -155,8 +156,8 @@ class ErrorRecoverySystem:
             
             elif strategy == RecoveryStrategy.REFRESH_PAGE:
                 print("   Refreshing page")
-                await page.reload(wait_until='networkidle')
-                await asyncio.sleep(1)
+                await page.reload(wait_until='domcontentloaded')
+                await asyncio.sleep(0.3)
                 return {
                     'recovered': True,
                     'next_action': action,
@@ -164,8 +165,11 @@ class ErrorRecoverySystem:
                 }
             
             elif strategy == RecoveryStrategy.RESTART_BROWSER:
-                print("   Restarting browser (not implemented yet)")
-                return {'recovered': False, 'reason': 'restart_not_implemented'}
+                # Full browser restart requires tearing down the current context and
+                # re-running browser_setup_node. This is handled by escalating to the
+                # user instead (choose_recovery_strategy no longer routes here).
+                print("   Browser restart not supported mid-run — escalating")
+                return {'recovered': False, 'escalate': True, 'reason': 'browser_restart_requires_human'}
             
             elif strategy == RecoveryStrategy.ESCALATE:
                 print("   Escalating to human")
@@ -191,6 +195,10 @@ class ErrorRecoverySystem:
         return f"{action.get('action')}_{action.get('target', '')}"
     
     def record_attempt(self, action: dict) -> int:
+        """Increment attempt counter and return the 0-based attempt number BEFORE this increment.
+        First call returns 0 (attempt #1), second call returns 1 (attempt #2), etc.
+        Callers that want a human-readable count should add 1 to the result.
+        """
         sig = self.get_action_signature(action)
         self.attempt_counts[sig] = self.attempt_counts.get(sig, 0) + 1
         return self.attempt_counts[sig] - 1
@@ -199,3 +207,7 @@ class ErrorRecoverySystem:
         sig = self.get_action_signature(action)
         if sig in self.attempt_counts:
             del self.attempt_counts[sig]
+
+    def reset_all_attempts(self):
+        """Clear all attempt counts. Call at the start of each new task run."""
+        self.attempt_counts.clear()

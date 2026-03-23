@@ -293,12 +293,12 @@ def setup_linear_auth():
             print(f"\n❌ Error during Linear setup: {e}")
             try:
                 context.close()
-            except:
-                pass
+            except Exception as cleanup_err:
+                print(f"⚠️  Context cleanup error (non-fatal): {cleanup_err}")
             try:
                 browser.close()
-            except:
-                pass
+            except Exception as cleanup_err:
+                print(f"⚠️  Browser cleanup error (non-fatal): {cleanup_err}")
             return False
 
 
@@ -385,12 +385,12 @@ def setup_notion_auth():
             print(f"\n❌ Error during Notion setup: {e}")
             try:
                 context.close()
-            except:
-                pass
+            except Exception as cleanup_err:
+                print(f"⚠️  Context cleanup error (non-fatal): {cleanup_err}")
             try:
                 browser.close()
-            except:
-                pass
+            except Exception as cleanup_err:
+                print(f"⚠️  Browser cleanup error (non-fatal): {cleanup_err}")
             return False
 
 
@@ -408,7 +408,10 @@ def verify_sessions():
         return False
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=False)
+        try:
+            browser = p.chromium.launch(headless=False, channel="chrome")
+        except Exception:
+            browser = p.chromium.launch(headless=False)
 
         # Test Linear
         if linear_exists:

@@ -12,43 +12,57 @@ Uses Claude with structured output (Pydantic) for reliability.
 
 import os
 import json
+import threading
+import logging
 from typing import Any
 from langsmith import traceable
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import HumanMessage, SystemMessage
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+from observability.performance_monitor import get_performance_monitor
+
+_logger = logging.getLogger(__name__)
 
 from ..state import AgentState
-from ..models import ActionDecision, ValidationResult, SubGoalDecomposition, ElementMatch
+from ..models import ActionDecision, ValidationLLMResult, SubGoalDecomposition, ElementMatch
 from ..prompts.react_prompts import (
     REACT_SYSTEM_PROMPT,
     GOAL_DECOMPOSITION_PROMPT,
     ACTION_DECISION_PROMPT,
     VALIDATION_PROMPT,
-    ELEMENT_MATCHING_PROMPT
+    get_goal_decomposition_prompt,
+    get_action_decision_prompt
 )
 
 # Lazy-load RAG (fast startup)
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from rag.gemini_rag import load_rag
-
 _rag = None
 _rag_loaded = False
+_rag_lock = threading.Lock()
+_LLM_CACHE: dict[str, ChatGoogleGenerativeAI] = {}
+_llm_cache_lock = threading.Lock()
 
 def get_rag():
-    """Lazy-load RAG on first use"""
+    """Lazy-load RAG on first use (thread-safe)"""
     global _rag, _rag_loaded
-    if not _rag_loaded:
-        _rag_loaded = True
-        try:
-            print("🔄 Loading RAG in planner...")
-            _rag = load_rag()
-            if _rag:
-                print("✅ RAG available in planner")
-        except Exception as e:
-            print(f"⚠️  RAG unavailable in planner: {e}")
-    return _rag
+    with _rag_lock:
+        if not _rag_loaded:
+            _rag_loaded = True
+            try:
+                from rag.gemini_rag import load_rag
+                print("🔄 Loading RAG in planner...")
+                _rag = load_rag()
+                if _rag:
+                    print("✅ RAG available in planner")
+                else:
+                    print("⚠️  RAG unavailable in planner")
+            except Exception:
+                _logger.exception("RAG unavailable in planner.")
+        return _rag
 
 
 def _get_llm(temperature: float = None) -> ChatGoogleGenerativeAI:
@@ -65,11 +79,19 @@ def _get_llm(temperature: float = None) -> ChatGoogleGenerativeAI:
     if temperature is None:
         temperature = agent_config.decision_temperature
     
-    return ChatGoogleGenerativeAI(
-        model=GEMINI_MODEL,
-        temperature=temperature,
-        google_api_key=os.getenv("GEMINI_API_KEY")
-    )
+    cache_key = str(temperature)
+    with _llm_cache_lock:
+        if cache_key in _LLM_CACHE:
+            return _LLM_CACHE[cache_key]
+
+        llm = ChatGoogleGenerativeAI(
+            model=GEMINI_MODEL,
+            temperature=temperature,
+            google_api_key=os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+        )
+
+        _LLM_CACHE[cache_key] = llm
+        return llm
 
 
 @traceable(run_type="llm", name="decompose_goal")
@@ -93,7 +115,7 @@ def decompose_goal_node(state: AgentState) -> dict[str, Any]:
         print(f"   Task: {task}")
         print(f"   App: {app}")
         
-        prompt = GOAL_DECOMPOSITION_PROMPT.format(
+        prompt = get_goal_decomposition_prompt(app).format(
             task=task,
             app=app
         )
@@ -144,6 +166,7 @@ def decide_action_react_node(state: AgentState) -> dict[str, Any]:
     """
     try:
         goal = state.get("goal", "")
+        app = state.get("app", "linear")
         sub_goals = state.get("sub_goals", [""])
         current_idx = state.get("current_goal_index", 0)
         current_sub_goal = sub_goals[current_idx] if current_idx < len(sub_goals) else ""
@@ -154,6 +177,13 @@ def decide_action_react_node(state: AgentState) -> dict[str, Any]:
             f"[{e.get('index')}] {e.get('type', 'unknown')}: {e.get('text', '')[:50]}"
             for e in elements  # Removed [:10] - now shows all elements!
         ])
+
+        # Debug: print full element list when modal is open so we can verify
+        # which elements Gemini actually sees (helps diagnose wrong-button issues)
+        if state.get("modal_open"):
+            print(f"   📋 MODAL ELEMENT LIST ({len(elements)} elements):")
+            for e in elements:
+                print(f"      [{e.get('index')}] {e.get('type', '?')}: {e.get('text', '')[:60]}")
         
         loop_breaking_suggestion = state.get('loop_breaking_suggestion', '')
         request_alternative = state.get('request_alternative_action', False)
@@ -176,7 +206,7 @@ def decide_action_react_node(state: AgentState) -> dict[str, Any]:
         if dropdown_open:
             print(f"   🔽 Dropdown is OPEN with {len(dropdown_options)} options")
         
-        prompt = ACTION_DECISION_PROMPT.format(
+        prompt = get_action_decision_prompt(app).format(
             goal=goal,
             current_sub_goal=current_sub_goal,
             progress=current_idx + 1,
@@ -202,7 +232,7 @@ def decide_action_react_node(state: AgentState) -> dict[str, Any]:
             try:
                 print(f"   🧠 RAG: Retrieving workflow hints...")
                 workflow_hint = rag.get_workflow_hint(task, app)
-                
+
                 # Add to prompt
                 prompt += f"""
 
@@ -213,9 +243,13 @@ IMPORTANT: Use this knowledge to inform your decision, but adapt to the current 
 If the hint mentions specific buttons or elements, look for them in the current elements list.
 """
                 print(f"   💡 RAG: Added workflow hint to prompt")
-                
-            except Exception as e:
-                print(f"   ⚠️  RAG query failed: {e}")
+
+            except Exception:
+                # Embedding model unavailable — disable RAG for rest of session to avoid
+                # repeated 50-line tracebacks on every step.
+                global _rag
+                _rag = None
+                print(f"   ⚠️  RAG embedding unavailable, disabling for this session.")
         
         if request_alternative and loop_breaking_suggestion:
             prompt += f"\n\n⚠️ CRITICAL: LOOP DETECTED!\n"
@@ -233,34 +267,36 @@ If the hint mentions specific buttons or elements, look for them in the current 
         screenshot_b64 = state.get("screenshot_b64", "")
         print(f"   📸 Screenshot available: {len(screenshot_b64) > 0} ({len(screenshot_b64)} chars)")
         
-        if screenshot_b64:
-            # Send prompt WITH screenshot for vision analysis
-            print("   🎨 Sending screenshot to Gemini for vision analysis")
-            
-            messages = [
-                SystemMessage(content=REACT_SYSTEM_PROMPT),
-                HumanMessage(
-                    content=[
-                        {
-                            "type": "text",
-                            "text": prompt
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": f"data:image/png;base64,{screenshot_b64}"
-                        }
-                    ]
-                )
-            ]
-            
-            decision = structured_llm.invoke(messages)
-        else:
-            # Fallback: text-only if no screenshot available
-            print("   ⚠️  No screenshot available, using text-only mode")
-            decision = structured_llm.invoke([
-                {"role": "system", "content": REACT_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt}
-            ])
+        _monitor = get_performance_monitor()
+        with _monitor.time_operation('llm_decision'):
+            if screenshot_b64:
+                # Send prompt WITH screenshot for vision analysis
+                print("   🎨 Sending screenshot to Gemini for vision analysis")
+
+                messages = [
+                    SystemMessage(content=REACT_SYSTEM_PROMPT),
+                    HumanMessage(
+                        content=[
+                            {
+                                "type": "text",
+                                "text": prompt
+                            },
+                            {
+                                "type": "image_url",
+                                "image_url": f"data:image/png;base64,{screenshot_b64}"
+                            }
+                        ]
+                    )
+                ]
+
+                decision = structured_llm.invoke(messages)
+            else:
+                # Fallback: text-only if no screenshot available
+                print("   ⚠️  No screenshot available, using text-only mode")
+                decision = structured_llm.invoke([
+                    {"role": "system", "content": REACT_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt}
+                ])
         
         print(f"\n💭 THOUGHT: {decision.thought[:100]}...")
         print(f"📝 REASONING: {decision.reasoning[:100]}...")
@@ -270,28 +306,18 @@ If the hint mentions specific buttons or elements, look for them in the current 
         print(f"✅ VALIDATION: {decision.validation_check[:80]}...")
         print(f"📊 CONFIDENCE: {decision.confidence:.2f}")
         
-        # RAG INTEGRATION: Check if planned action commonly fails
-        rag = get_rag()
-        if rag and decision.action == "click":
-            try:
-                failure_hint = rag.check_common_failures(
-                    decision.action,
-                    decision.target,
-                    state.get("app", "")
-                )
-                
-                if "fail" in failure_hint.lower() or "instead" in failure_hint.lower():
-                    print(f"⚠️  RAG WARNING: {failure_hint}")
-                
-            except Exception as e:
-                pass
-        
+        # (RAG failure-check call removed — it duplicated the workflow-hint call
+        #  and added 1-2 s of latency per step with minimal benefit.)
+
         new_scratchpad = state.get("scratchpad", "")
         new_scratchpad += f"\n\n--- Step {state.get('step_count', 0) + 1} ---\n"
         new_scratchpad += f"Thought: {decision.thought}\n"
         new_scratchpad += f"Reasoning: {decision.reasoning}\n"
         new_scratchpad += f"Action: {decision.action}({decision.target})\n"
         
+        # sub_goal_complete is stored inside next_action so that validate_action_node
+        # can advance current_goal_index ONLY after validation confidence >= 0.6.
+        # DO NOT advance the index here — the action hasn't run or been validated yet.
         return {
             "next_action": decision.model_dump(),
             "scratchpad": new_scratchpad,
@@ -329,8 +355,8 @@ async def match_element_node(state: AgentState) -> dict[str, Any]:
         target = next_action.get("target", "")
         action_type = next_action.get("action", "")
         
-        # Only need to find elements for click/wait actions
-        if action_type not in ["click", "wait", "type"]:
+        # Only need to find elements for click/type actions
+        if action_type not in ["click", "type"]:
             return {}
         
         detector = get_element_detector()
@@ -339,9 +365,12 @@ async def match_element_node(state: AgentState) -> dict[str, Any]:
             return {}
         
         # Use multi-view detection with action type - ASYNC
-        element = await detector.find_element(target, action_type=action_type)
-        
+        _monitor = get_performance_monitor()
+        with _monitor.time_operation('element_finding'):
+            element = await detector.find_element(target, action_type=action_type)
+
         if element:
+            _monitor.record_element_strategy(element.strategy.value)
             # Store found element
             updated_action = next_action.copy()
             updated_action["found_element"] = {
@@ -352,7 +381,7 @@ async def match_element_node(state: AgentState) -> dict[str, Any]:
                 "confidence": element.confidence,
                 "strategy": element.strategy.value
             }
-            
+
             return {
                 "next_action": updated_action,
                 "found_element": updated_action["found_element"]
@@ -403,8 +432,8 @@ def validate_action_react_node(state: AgentState) -> dict[str, Any]:
         )
         
         llm = _get_llm(temperature=0.0)
-        structured_llm = llm.with_structured_output(ValidationResult)
-        
+        structured_llm = llm.with_structured_output(ValidationLLMResult)
+
         validation = structured_llm.invoke([
             {"role": "system", "content": REACT_SYSTEM_PROMPT},
             {"role": "user", "content": prompt}

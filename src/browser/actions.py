@@ -52,7 +52,7 @@ async def wait_for_selector(page, selector: str, timeout: int = 10000) -> bool:
     try:
         await page.wait_for_selector(selector, timeout=timeout)
         return True
-    except:
+    except Exception:
         return False
 
 

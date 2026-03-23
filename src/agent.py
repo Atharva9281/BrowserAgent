@@ -5,10 +5,10 @@ Entry point for the LangGraph-based agent with LangSmith observability.
 
 Usage:
     # Interactive mode
-    python src_v2/agent_v2.py
-    
+    python src/agent.py
+
     # Direct task execution
-    python src_v2/agent_v2.py --task "Create a new project called TestProject" --app linear
+    python src/agent.py --task "Create a new project called TestProject" --app linear
 """
 
 import os
@@ -31,7 +31,7 @@ from langgraph_agent.nodes.browser_nodes import get_browser_controller
 from observability.langsmith_helper import LangSmithHelper
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, Field
-from config import get_supported_apps, get_start_url
+from config import get_supported_apps, get_start_url, GEMINI_MODEL
 import logging
 
 logging.basicConfig(
@@ -51,9 +51,9 @@ def extract_app_from_task(task: str) -> str:
     """Use LLM to intelligently extract app from task description."""
     try:
         llm = ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash-exp",
+            model=GEMINI_MODEL,
             temperature=0.0,
-            google_api_key=os.getenv("GEMINI_API_KEY")
+            google_api_key=os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
         )
         structured_llm = llm.with_structured_output(AppExtraction)
         
@@ -186,9 +186,25 @@ async def run_agent(task: str, app: str = "linear", max_steps: int = 15):
             print("\n🧹 Final cleanup...")
             try:
                 await browser.cleanup()
-            except Exception as e:
-                logger.debug(f"Browser cleanup error: {e}")
+            except Exception:
+                logger.exception("Browser cleanup failed.")
         print("✅ Cleanup complete")
+
+        # Mark any stale "running" dataset folders as failed (crash/interrupt recovery)
+        from langgraph_agent.nodes.recorder import finalize_recording
+        import json
+        from pathlib import Path as _Path
+        dataset_dir = _Path("dataset")
+        if dataset_dir.exists():
+            for folder in dataset_dir.iterdir():
+                meta = folder / "metadata.json"
+                if meta.exists():
+                    try:
+                        data = json.loads(meta.read_text())
+                        if data.get("status") == "running":
+                            finalize_recording(str(folder), success=False, stats={"step_count": 0})
+                    except Exception:
+                        pass
 
 
 async def interactive_mode():

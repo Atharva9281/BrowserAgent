@@ -8,7 +8,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
-from langchain_community.vectorstores import Chroma
+from langchain_chroma import Chroma
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
 from langchain_core.prompts import PromptTemplate
@@ -30,7 +30,7 @@ class GeminiRAG:
         from config import rag_config, EMBEDDING_MODEL
         self.dataset_dir = Path(dataset_dir or rag_config.dataset_dir)
         self.persist_dir = persist_dir or rag_config.chroma_dir
-        
+
         # Check for Gemini API key
         self.api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
         if not self.api_key:
@@ -38,14 +38,13 @@ class GeminiRAG:
                 "❌ GOOGLE_API_KEY or GEMINI_API_KEY not found!\n"
                 "Set it with: export GOOGLE_API_KEY='your-key-here'"
             )
-        
+
         # Initialize Gemini embeddings (FREE!)
-        from config import EMBEDDING_MODEL
         print("🔧 Initializing Gemini embeddings...")
         self.embeddings = GoogleGenerativeAIEmbeddings(
             model=EMBEDDING_MODEL,
             google_api_key=self.api_key,
-            task_type="retrieval_document"
+            task_type="RETRIEVAL_DOCUMENT"
         )
         
         # Initialize Gemini LLM (FREE!)
@@ -55,7 +54,6 @@ class GeminiRAG:
             model=GEMINI_MODEL,
             google_api_key=self.api_key,
             temperature=agent_config.decision_temperature,
-            convert_system_message_to_human=True
         )
         
         # Vector store and retriever (initialized later)
@@ -124,7 +122,6 @@ class GeminiRAG:
                 
                 # Calculate duration (from first to last step)
                 try:
-                    from datetime import datetime
                     first_time = datetime.fromisoformat(steps[0].get("timestamp", ""))
                     last_time = datetime.fromisoformat(steps[-1].get("timestamp", ""))
                     duration = (last_time - first_time).total_seconds()
@@ -334,7 +331,6 @@ Reasoning: {reasoning}
             
             # Calculate duration
             try:
-                from datetime import datetime
                 first_time = datetime.fromisoformat(steps[0].get("timestamp", ""))
                 last_time = datetime.fromisoformat(steps[-1].get("timestamp", ""))
                 duration = (last_time - first_time).total_seconds()
@@ -409,7 +405,7 @@ Answer:"""
         
         if not self.retriever:
             self._create_retriever()
-        docs = self.retriever.get_relevant_documents(question)
+        docs = self.retriever.invoke(question)
         context = "\n\n".join(doc.page_content for doc in docs)
         prompt = PROMPT.format(context=context, question=question)
         
