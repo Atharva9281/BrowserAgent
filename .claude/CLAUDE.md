@@ -1,13 +1,13 @@
 # SoftLight - Production Web Automation Agent
 
 ## Overview
-A production-grade web automation agent using Gemini 2.5 Pro vision AI and LangGraph for reliable task execution on Linear and Notion.
+A production-grade web automation agent using Gemini 2.5 Flash vision AI and LangGraph for reliable task execution on Linear and Notion.
 
 ## Tech Stack
 - **Language**: Python 3.12
 - **Orchestration**: LangGraph (state machine)
 - **Browser**: Playwright (Chrome channel, fallback to Chromium)
-- **Vision AI**: Google Gemini 2.5 Pro (via LangChain wrapper → Google SDK → Gemini API)
+- **Vision AI**: Google Gemini 2.5 Flash (via LangChain wrapper → Google SDK → Gemini API)
 - **Reasoning**: ReAct pattern (Reasoning + Acting)
 - **Monitoring**: LangSmith tracing
 
@@ -96,7 +96,11 @@ src/
 
 **Loop Detection**: Prevents infinite loops with page state hashing
 
-**Validation**: 5-check system ensures every action succeeds before proceeding
+**Validation**: 6-check system ensures every action succeeds before proceeding (5 standard + 1 soft goal-keyword check on task_complete)
+
+**Sub-goal Advancement**: Gated on `validation_confidence >= 0.6` inside `validate_action_node` — not on bare Playwright click success
+
+**task_complete Always Terminates**: Signals the entire task is done and halts execution immediately — never advances a sub-goal index
 
 ## Testing
 
@@ -119,7 +123,7 @@ PYTHONPATH=. python3 scripts/test_loop_prevention.py
 - Browser sessions saved to `auth/linear_session.json` and `auth/notion_session.json`
 - Screenshots and action recordings saved to `dataset/`
 - All operations traced in LangSmith for debugging
-- Agent uses Gemini 2.5 Pro for both vision and reasoning (configured in `src/config.py`)
+- Agent uses Gemini 2.5 Flash for both vision and reasoning (configured in `src/config.py`)
 - LLM calls use LangChain wrappers (`langchain-google-genai`) for structured output and tracing
 
 ---
@@ -170,18 +174,46 @@ When the status dropdown is open and the agent fails to select an option, the su
 
 `llm.with_structured_output(SomeClass)` only works if `SomeClass` is a Pydantic `BaseModel`. Python `Enum` classes will throw `TypeError` at runtime. Always define a `BaseModel` with typed fields when using structured output.
 
+### Pitfall 8 — Gemini descriptions include positional context that hijacks element matching (CRITICAL)
+
+Gemini describes elements with trailing context: *"Projects link [18] in the left sidebar under the TrialAgent team section"*. The original `_extract_keywords` function generated multi-word phrases from this full string, so "TrialAgent team" became a 2-word keyword that matched `role=button[name="TrialAgent team"]` before "Projects" was ever tried as a link.
+
+**Fix:** `_extract_primary_keyword()` in `element_detector_async.py` strips `[N]` index tokens and stops at the first positional preposition (`in`, `under`, `on`, `at`, `near`, etc.). This gives just `"Projects"` as the primary match target.
+
+**Rule:** The `_extract_primary_keyword` pre-pass ("Try -2") runs at the very top of `_find_clickable_element`, before any keyword-based tries. Do not remove it or reorder it below keyword tries.
+
+### Pitfall 9 — Sub-goal advancement must be gated on validation confidence (CRITICAL)
+
+The original `execute_action_node` advanced `current_goal_index` as soon as a Playwright click did not throw an exception. This is insufficient — a click on the wrong element does not throw; it just leaves the page state unchanged. The validator then validated the unchanged state and (correctly) reported low confidence, but the index had already advanced.
+
+**Fix:** Sub-goal advancement was moved entirely to `validate_action_node`. It only fires when `validation_result['confidence'] >= 0.6` AND `next_action['sub_goal_complete']` is set. The threshold 0.6 was chosen because failed navigations score ~0.48 and successful modal opens score 0.86+.
+
+**Rule:** Never add sub-goal advancement back to `execute_action_node`. Always advance in `validate_action_node` only.
+
+### Pitfall 10 — `task_complete` must always terminate, never advance a sub-goal
+
+The original `task_complete` handler checked if `current_idx >= len(sub_goals) - 1`. If the agent fired `task_complete` before reaching the last sub-goal index, the else-branch advanced the index and set `should_continue=True`, keeping the loop alive. This caused the agent to reopen a new project modal after the task was already done.
+
+**Fix:** The if/else index check was removed. `task_complete` (and `done`, `finish`) now always sets `should_continue=False` and `success=True` and returns immediately. The `validate_action_node` excludes these action types from sub-goal advancement to prevent a double-step.
+
+**Rule:** Never re-add the else-branch or any index check to `task_complete`. It is a terminal signal only.
+
 ### Code locations to check when debugging element clicks
 
 | What                              | File                                              | Line area |
 |-----------------------------------|---------------------------------------------------|-----------|
-| Option detection (must be FIRST)  | `src/browser/element_detector_async.py`           | ~490      |
-| Combobox pre-check (guarded)      | `src/browser/element_detector_async.py`           | ~535      |
+| Primary keyword pre-pass (Try -2) | `src/browser/element_detector_async.py`           | ~65       |
+| `_extract_primary_keyword()`      | `src/browser/element_detector_async.py`           | ~55       |
+| Option detection (must be FIRST)  | `src/browser/element_detector_async.py`           | ~540      |
+| Combobox pre-check (guarded)      | `src/browser/element_detector_async.py`           | ~585      |
 | `_make_locator()` helper          | `src/langgraph_agent/graph.py`                    | ~355      |
 | Dialog/portal scoping for clicks  | `src/langgraph_agent/graph.py`                    | ~365      |
+| task_complete always terminates   | `src/langgraph_agent/graph.py`                    | ~430      |
+| Sub-goal advancement (gated)      | `src/langgraph_agent/nodes/validator_node.py`     | ~105      |
 | Option CSS selector proven        | `src/langgraph_agent/nodes/browser_nodes.py`      | ~510      |
 | ARIA roles whitelist              | `src/langgraph_agent/graph.py`                    | ~75       |
-| Element cache wrapper             | `src/browser/element_detector_async.py`           | ~65       |
-| A11y snapshot cache               | `src/browser/element_detector_async.py`           | ~160      |
+| Element cache wrapper             | `src/browser/element_detector_async.py`           | ~110      |
+| A11y snapshot cache               | `src/browser/element_detector_async.py`           | ~200      |
 | Performance monitor wiring        | `src/langgraph_agent/nodes/browser_nodes.py`      | ~170      |
 | Goal-keyword soft check           | `src/langgraph_agent/validator.py`                | ~349      |
 | Loop hash (element-label based)   | `src/langgraph_agent/loop_detector.py`            | ~161      |
@@ -221,3 +253,41 @@ Dynamic counters in `page_text` ("Updated 2 min ago", "43 issues") caused the ha
 #### Gap 4 — Validator's 6th check (goal-keyword) is soft by design
 
 The `_check_goal_keywords()` check has `confidence=0.5` and only fires on `task_complete`/`done`/`finish` actions. It will **not** cause a `FAILURE` on its own (the 40% pass-rate threshold protects against that). Its purpose is to lower overall confidence when the completion page looks unrelated to the task, nudging the validator toward `PARTIAL_SUCCESS` rather than `SUCCESS`. Do not raise its confidence without understanding the downstream effect on the pass-rate calculation.
+
+---
+
+### Session 3 — Correctness Bugs & Model Upgrade
+
+#### Fix 1 — Element detector matched context words instead of primary element name
+
+**Root cause:** `_extract_keywords` returned all non-stopword phrases from the full Gemini description, including trailing context like "TrialAgent team". This 2-word phrase matched `role=button[name="TrialAgent team"]` before "Projects" (the actual target) was tried as a link. The agent clicked the team avatar instead of the Projects link, landing on the wrong page, which also poisoned the RAG store with a failed workflow.
+
+**Fix:** Added `_extract_primary_keyword()` — stops word collection at the first positional preposition and strips `[N]` index tokens. Added a "Try -2" pre-pass at the top of `_find_clickable_element` that tries the primary keyword as both `role=link` and `role=button` before falling through to the existing keyword tries. See Pitfall 8.
+
+#### Fix 2 — Sub-goal advanced before validation ran (bare click success was sufficient)
+
+**Root cause:** `execute_action_node` advanced `current_goal_index` immediately after a Playwright `.click()` returned without raising. A click on the wrong element also does not raise — so the index advanced, validation then reported the unchanged page state as a failure, but the goal was already marked done.
+
+**Fix:** Removed all sub-goal advancement from `execute_action_node`. Moved it to `validate_action_node` with a `confidence >= 0.6` gate. See Pitfall 9.
+
+#### Fix 3 — Double sub-goal advancement for task_complete
+
+**Root cause:** After Fix 2, `validate_action_node` advanced for every action including `task_complete`. But `task_complete` was also handled in `execute_action_node` (sometimes advancing, sometimes terminating). The combination sometimes double-stepped the index.
+
+**Fix:** `validate_action_node` now skips advancement when `action_type in ("task_complete", "done", "finish")`. See Pitfall 10.
+
+#### Fix 4 — task_complete continued execution after project was created
+
+**Root cause:** `execute_action_node` had `if current_idx >= len(sub_goals) - 1: terminate else: advance_index + should_continue=True`. When the agent fired `task_complete` at sub-goal index 5 (of 9), the else-branch kept the loop running, causing a second project modal to open.
+
+**Fix:** Removed the if/else block entirely. `task_complete` always returns `should_continue=False, success=True` immediately. See Pitfall 10.
+
+#### Fix 5 — RAG store poisoned by bad "filter projects" run
+
+The agent filtered the Issues page instead of Projects, but the workflow was incorrectly marked successful and embedded in ChromaDB. Future runs of filter-related tasks would retrieve this bad workflow as a hint.
+
+**Fix:** Deleted the ChromaDB document, removed the `filter_status_linear` entry from `rag_data/pattern_cache.json`, and deleted the dataset folder for that run.
+
+#### Fix 6 — Model changed from gemini-2.5-pro to gemini-2.5-flash
+
+`gemini-2.0-flash` was tested but proved unreliable (skipped required fields, lost sub-goal sequence). `gemini-2.5-flash` is the current default — same reliability as 2.5-pro with meaningfully lower latency.
