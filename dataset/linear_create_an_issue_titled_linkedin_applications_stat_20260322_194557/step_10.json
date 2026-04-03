@@ -1,0 +1,21 @@
+{
+  "step": 10,
+  "timestamp": "2026-03-22T19:49:20.060617",
+  "action": {
+    "type": "task_complete",
+    "description": "Final state after task completion"
+  },
+  "url": "https://linear.app/trialagent/team/TRI/active",
+  "page_title": "TrialAgent \u203a Active issues",
+  "elements_count": 50,
+  "result": {
+    "status": "success",
+    "action_completed": true,
+    "validation_passed": true,
+    "errors": null
+  },
+  "internal_state": {
+    "current_sub_goal": "Signal task_complete",
+    "progress": "10/10"
+  }
+}

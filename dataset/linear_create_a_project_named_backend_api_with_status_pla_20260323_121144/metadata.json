@@ -1,0 +1,9 @@
+{
+  "task": "Create a project named Backend API with status Planned, priority Urgent, and write a relevant description for it in Linear",
+  "goal": "Create a project named Backend API with status Planned, priority Urgent, and write a relevant description for it in Linear",
+  "app": "linear",
+  "start_url": "https://linear.app/login",
+  "max_steps": 25,
+  "started_at": "2026-03-23T12:11:44.273684",
+  "status": "running"
+}

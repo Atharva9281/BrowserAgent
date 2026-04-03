@@ -1,0 +1,21 @@
+{
+  "step": 6,
+  "timestamp": "2026-03-22T23:25:56.659063",
+  "action": {
+    "type": "task_complete",
+    "description": "Final state after task completion"
+  },
+  "url": "https://linear.app/trialagent/projects/all",
+  "page_title": "Projects",
+  "elements_count": 60,
+  "result": {
+    "status": "success",
+    "action_completed": true,
+    "validation_passed": true,
+    "errors": null
+  },
+  "internal_state": {
+    "current_sub_goal": "Signal task_complete",
+    "progress": "5/5"
+  }
+}

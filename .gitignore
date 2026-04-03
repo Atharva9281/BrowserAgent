@@ -85,5 +85,4 @@ REFACTORING.md
 /docs
 
 # Runtime data
-dataset/
 rag_data/chroma/
